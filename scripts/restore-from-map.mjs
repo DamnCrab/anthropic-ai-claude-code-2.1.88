@@ -3,6 +3,7 @@ import path from "node:path";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const mapPath = path.join(projectRoot, "package", "cli.js.map");
+const includeNodeModules = process.argv.includes("--include-node-modules");
 
 const map = JSON.parse(fs.readFileSync(mapPath, "utf8"));
 
@@ -17,6 +18,10 @@ for (let i = 0; i < map.sources.length; i += 1) {
   const sourceContent = map.sourcesContent[i];
 
   if (typeof sourcePath !== "string" || typeof sourceContent !== "string") {
+    continue;
+  }
+
+  if (!includeNodeModules && sourcePath.includes("/node_modules/")) {
     continue;
   }
 

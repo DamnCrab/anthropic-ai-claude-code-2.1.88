@@ -5,6 +5,7 @@
   "scripts": {
     "restore": "node ./scripts/restore-from-map.mjs",
     "build": "bun ./scripts/build.mjs",
+    "verify:package": "bun ./scripts/build.mjs --verify-only",
     "build:source": "bun build ./src/entrypoints/cli.tsx --outfile ./package/cli.js --target bun --format esm --sourcemap=linked --define MACRO.VERSION='\"2.1.88\"'",
     "rebuild": "bun run restore && bun run build"
   }

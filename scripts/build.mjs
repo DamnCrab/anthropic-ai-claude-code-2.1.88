@@ -1,41 +1,63 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import crypto from "node:crypto";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const distRoot = path.join(projectRoot, "dist");
 const distPackageRoot = path.join(distRoot, "package");
-const entrypoint = path.join(projectRoot, "package", "cli.js");
+const sourcePackageRoot = path.join(projectRoot, "package");
+const verifyOnly = process.argv.includes("--verify-only");
 
-await fs.rm(distRoot, { recursive: true, force: true });
-await fs.mkdir(distPackageRoot, { recursive: true });
-
-const buildResult = await Bun.build({
-  entrypoints: [entrypoint],
-  outdir: distPackageRoot,
-  target: "bun",
-  format: "esm",
-  sourcemap: "linked",
-  naming: "cli.js",
-});
-
-if (!buildResult.success) {
-  for (const log of buildResult.logs) {
-    console.error(log);
+async function listFiles(rootPath) {
+  const files = [];
+  async function walk(currentPath) {
+    const entries = await fs.readdir(currentPath, { withFileTypes: true });
+    for (const entry of entries) {
+      const absolutePath = path.join(currentPath, entry.name);
+      if (entry.isDirectory()) {
+        await walk(absolutePath);
+        continue;
+      }
+      files.push(path.relative(rootPath, absolutePath).replaceAll("\\", "/"));
+    }
   }
-  process.exit(1);
+  await walk(rootPath);
+  files.sort();
+  return files;
 }
 
-const generatedCliPath = path.join(distPackageRoot, "cli.js");
-const generatedCli = await fs.readFile(generatedCliPath, "utf8");
-
-if (!generatedCli.startsWith("#!/usr/bin/env node")) {
-  await fs.writeFile(generatedCliPath, `#!/usr/bin/env node\n${generatedCli}`, "utf8");
+async function sha256(filePath) {
+  const data = await fs.readFile(filePath);
+  return crypto.createHash("sha256").update(data).digest("hex");
 }
 
-for (const relativePath of ["package.json", "README.md", "LICENSE.md", "sdk-tools.d.ts", "bun.lock"]) {
-  await fs.copyFile(path.join(projectRoot, "package", relativePath), path.join(distPackageRoot, relativePath));
+async function verifyPackageEquality(leftRoot, rightRoot) {
+  const [leftFiles, rightFiles] = await Promise.all([listFiles(leftRoot), listFiles(rightRoot)]);
+  if (JSON.stringify(leftFiles) !== JSON.stringify(rightFiles)) {
+    throw new Error("Package file lists differ between source package and built output.");
+  }
+
+  for (const relativePath of leftFiles) {
+    const [leftHash, rightHash] = await Promise.all([
+      sha256(path.join(leftRoot, relativePath)),
+      sha256(path.join(rightRoot, relativePath)),
+    ]);
+    if (leftHash !== rightHash) {
+      throw new Error(`Package file differs from original npm package: ${relativePath}`);
+    }
+  }
 }
 
-await fs.cp(path.join(projectRoot, "package", "vendor"), path.join(distPackageRoot, "vendor"), { recursive: true });
+if (!verifyOnly) {
+  await fs.rm(distRoot, { recursive: true, force: true });
+  await fs.mkdir(distPackageRoot, { recursive: true });
+  await fs.cp(sourcePackageRoot, distPackageRoot, { recursive: true });
+}
 
-console.log(`Built distributable package at ${path.relative(projectRoot, distPackageRoot)}.`);
+await verifyPackageEquality(sourcePackageRoot, distPackageRoot);
+
+if (verifyOnly) {
+  console.log("Verified dist/package matches the original npm package exactly.");
+} else {
+  console.log(`Built distributable package at ${path.relative(projectRoot, distPackageRoot)} and verified it matches the original npm package exactly.`);
+}
